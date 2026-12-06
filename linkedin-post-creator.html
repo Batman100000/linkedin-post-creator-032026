@@ -1015,6 +1015,10 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{
           <span id="trending-icon2">📡</span>
           <span id="trending-text2">הבא כתבות — טק &amp; עסקים</span>
         </button>
+        <button class="btn-trending" id="btn-top20" onclick="fetchTop20()" title="דירוג 20 חדשות ה-AI והסייבר החמות, לפי השפעה ומעורבות">
+          <span id="top20-icon">🔥</span>
+          <span id="top20-text">Top 20 — AI &amp; Security</span>
+        </button>
         <button class="btn-sm" onclick="refreshArticles()" title="רענן">🔄</button>
         <button class="btn-sm" id="btn-show-last10" onclick="showLast10Articles()" title="הצג 10 כתבות אחרונות שנשלפו" style="display:none;background:rgba(251,191,36,0.1);border-color:rgba(251,191,36,0.4);color:var(--gold);">
           🕐 אחרונות
@@ -1082,6 +1086,29 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{
         </div>
       </div>
 
+    </div>
+
+    <!-- Top 20 AI & Security News -->
+    <div id="top20-panel" style="display:none;margin-bottom:1.25rem;background:var(--card2);border:1px solid var(--border2);border-radius:12px;padding:1rem;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.6rem;">
+        <div>
+          <div style="font-weight:700;font-size:1rem;">🔥 Top 20 AI &amp; Security News</div>
+          <div id="top20-sub" style="font-size:0.72rem;color:var(--text3);"></div>
+        </div>
+        <div style="display:flex;gap:0.4rem;">
+          <button class="btn-sm" onclick="copyTop20()" title="העתק כטבלת Markdown">📋 Markdown</button>
+          <button class="btn-sm" onclick="document.getElementById('top20-panel').style.display='none'">✕</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table id="top20-table" dir="ltr" style="width:100%;border-collapse:collapse;font-size:0.76rem;text-align:left;">
+          <thead><tr style="color:var(--text3);border-bottom:1px solid var(--border2);">
+            <th style="padding:0.4rem">#</th><th>AI News Topic</th><th>AI Tool / Technology</th><th>Date</th>
+            <th>Views &amp; Engagement</th><th>Feature / Security Update</th><th>Source</th><th></th>
+          </tr></thead>
+          <tbody id="top20-body"></tbody>
+        </table>
+      </div>
     </div>
 
     <div class="articles-list" id="articles-list" role="list" aria-label="רשימת כתבות" aria-live="polite"></div>
@@ -1736,6 +1763,76 @@ async function loadMoreArticles(){
   }
 }
 
+// ── TOP 20 AI & SECURITY NEWS ──
+let TOP20 = [];
+function escHtml(t){return String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+
+async function fetchTop20(){
+  const btn=document.getElementById('btn-top20'), icon=document.getElementById('top20-icon');
+  if(btn.disabled) return;
+  btn.disabled=true; icon.innerHTML='<div class="spinner" style="width:13px;height:13px;"></div>';
+  showLoadingOverlay('🔥 בונה Top 20 — AI & Security...','RSS · Claude ranking');
+  try{
+    let pool=[];
+    try{
+      const r=await fetch('http://localhost:3001/api/news');
+      if(r.ok) pool=((await r.json()).articles||[]).filter(a=>a.title&&a.url&&a.url.startsWith('http'));
+    }catch(e){ console.warn('[top20] RSS failed', e.message); }
+    if(pool.length<5) throw new Error('not enough real articles (is proxy-server running?)');
+    pool=pool.slice(0,40);
+    const lines=pool.map((a,i)=>(i+1)+'. '+a.title+' ('+a.source+', '+(a.date||'')+')').join('\n');
+    const prompt=[
+      'You are given real recent AI and cybersecurity news articles. Pick the 20 most important (fewer if fewer exist) and rank them by viral impact and engagement, most impactful first.',
+      'Use ONLY facts from the titles; do not invent numbers. If engagement is unknown, give a qualitative level (CRITICAL/HIGH/MEDIUM/LOW) with a one-line reason.',
+      'For each return: i (article number from the list), topic (English, short), tool (AI tool/technology/vendor involved), eng (e.g. "HIGH - major vendor breach coverage"), type (e.g. "Security Incident - Data Exposure", "New Feature Release - Model Upgrade", "Policy & Regulatory Update", "Security Update - Critical Flaw").',
+      '',
+      'Articles:',lines,'',
+      'Return ONLY JSON: {"top":[{"i":1,"topic":"...","tool":"...","eng":"...","type":"..."}]}'
+    ].join('\n');
+    const raw=await callAI(prompt,true);
+    const data=safeParseJSON(raw);
+    const seen=new Set();
+    TOP20=((data&&data.top)||[]).map(t=>({t,a:pool[(parseInt(t.i)||0)-1]}))
+      .filter(x=>x.a&&!seen.has(x.a.url)&&seen.add(x.a.url)).slice(0,20)
+      .map((x,k)=>({rank:k+1,topic:x.t.topic||x.a.title,tool:x.t.tool||'',eng:x.t.eng||'',type:x.t.type||'',
+        title:x.a.title,source:x.a.source,url:x.a.url,
+        date:x.a.date?new Date(x.a.date).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):''}));
+    if(!TOP20.length) throw new Error('empty ranking');
+    renderTop20();
+  }catch(e){
+    showToast('שגיאה בבניית Top 20: '+e.message,'error');
+  }finally{
+    hideLoadingOverlay(); btn.disabled=false; icon.textContent='🔥';
+  }
+}
+
+function renderTop20(){
+  const td='style="padding:0.45rem;border-bottom:1px solid var(--border2);vertical-align:top;"';
+  document.getElementById('top20-body').innerHTML=TOP20.map((r,i)=>
+    '<tr><td '+td+'><b>'+r.rank+'</b></td><td '+td+'>'+escHtml(r.topic)+'</td><td '+td+'>'+escHtml(r.tool)+'</td>'+
+    '<td '+td+'>'+escHtml(r.date)+'</td><td '+td+'>'+escHtml(r.eng)+'</td><td '+td+'>'+escHtml(r.type)+'</td>'+
+    '<td '+td+'><a href="'+escHtml(r.url)+'" target="_blank" rel="noopener noreferrer">'+escHtml(r.source)+'</a></td>'+
+    '<td '+td+'><button class="btn-sm" onclick="useTop20('+i+')">✍️ פוסט</button></td></tr>').join('');
+  document.getElementById('top20-sub').textContent=new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})+' | Ranked by Viral Impact & Engagement';
+  document.getElementById('top20-panel').style.display='block';
+  document.getElementById('top20-panel').scrollIntoView({behavior:'smooth',block:'start'});
+}
+
+function useTop20(i){
+  const r=TOP20[i]; if(!r) return;
+  const a={id:5000+i+Date.now()%100000,title:r.topic,titleEn:r.title,source:r.source,sourceIcon:'🌐',_icon:'W',
+    _realUrl:r.url,date:r.date,fetchDate:'',cat:'ai',tags:['Top 20'],score:Math.max(70,99-i),isTrending:true,trendMode:'ai-cyber'};
+  ARTICLES.push(a);
+  selectedArticle=a;
+  goStep(2);
+}
+
+function copyTop20(){
+  const md=['| Rank | AI News Topic | AI Tool / Technology | Date | Views & Engagement | Feature / Security Update | Source |','|---|---|---|---|---|---|---|']
+    .concat(TOP20.map(r=>'| '+[r.rank,r.topic,r.tool,r.date,r.eng,r.type,'['+r.source+']('+r.url+')'].join(' | ')+' |')).join('\n');
+  navigator.clipboard.writeText(md).then(()=>showToast('✅ הטבלה הועתקה','success'),()=>showToast('העתקה נכשלה','error'));
+}
+
 // ── FILTER + SORT STATE ──
 let filterCat   = 'all';
 let filterDays  = 0;
@@ -2285,6 +2382,11 @@ async function fetchTrending(mode='ai-cyber', forceNow=false){
     text.textContent  = isFirst ? 'AI & סייבר חמים' : 'טק & עסקים חמים';
     document.getElementById('btn-trending').disabled  = false;
     document.getElementById('btn-trending2').disabled = false;
+    // Top 20 AI & Security runs as part of the AI & Cyber intel collection
+    if(isFirst && !window._top20Running){
+      window._top20Running = true;
+      fetchTop20().finally(()=>{ window._top20Running = false; });
+    }
   }
 }
 
